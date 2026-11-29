@@ -18,6 +18,7 @@ A sibling of [`colab-g4-glm53`](../colab-g4-glm53/) tuned for agent harnesses su
 | Context | 131K (262K optional) | 262K |
 | Conversation checkpoints | default | on per conversation (`MAYA_GLM_MULTI_CKPTS=1`) |
 | Thinking level | server default | `high` (`--effort max` for the setup's default) |
+| Pictures | no | yes, vision encoder on (`--no-vision` to drop it) |
 | Served model name | `glm-5.3-flash-uncensored-<tier>bpw` | `glm-5.3-flash` |
 
 ## Prerequisites
@@ -39,6 +40,7 @@ cd tools/colab-g4-glm53-maya-m
 ./start.sh --parallel 1                 # one conversation at a time
 ./start.sh --ctx 131072 --parallel 4    # more conversations, shorter context each
 ./start.sh --bg                         # tunnel in the background
+./start.sh --no-vision                  # text only: saves the 1.1 GB encoder, but requests with pictures get HTTP 400
 ```
 
 Stop the tunnel and the billable VM when done:
@@ -52,8 +54,8 @@ Stop the tunnel and the billable VM when done:
 1. Installs `aria2`, `git` and `python3-venv` (Maya's setup runs in its own `.venv`).
 2. Checks out Project Maya at the pinned commit `05cb382` (`MAYA_REF=<commit>` to override).
 3. Downloads the three Maya-M shards (116 GB) with aria2 under their published names, skipping shards that are already complete. It refuses to start when the disk cannot hold them instead of deleting other models.
-4. Runs `maya.py --setup --yes --model glm-maya-m --context <ctx> --parallel <n> --draft mtp --no-vision`, which builds the engine, checks every shard against its sha256, writes the pack and the config. It is skipped when the existing config already has the same context and parallel count. Running engines are stopped first, because the setup sizes the caches from the VRAM that is free at that moment.
-5. Sets `reasoning_effort` and, with more than one conversation, turns on per-conversation checkpoints (`MAYA_GLM_MULTI_CKPTS=1`, `MAYA_GLM_CKPTS=8`, `MAYA_GLM_CKPT_EVERY=16384`).
+4. Runs `maya.py --setup --yes --model glm-maya-m --context <ctx> --parallel <n> --draft mtp`, which builds the engine and the vision encoder, checks every shard against its sha256, downloads the 1.1 GB picture encoder, writes the pack and the config. It is skipped when the existing config already has the same context, parallel count and vision choice. Running engines are stopped first, because the setup sizes the caches from the VRAM that is free at that moment.
+5. Sets `reasoning_effort` (the setup writes `max` on every run) and, with more than one conversation, turns on per-conversation checkpoints (`MAYA_GLM_MULTI_CKPTS=1`, `MAYA_GLM_CKPTS=8`, `MAYA_GLM_CKPT_EVERY=16384`).
 6. Starts `serve/server.py` on `127.0.0.1:8090` and waits for `/v1/models`.
 
 The local side is the same as `colab-g4-glm53`: it waits through G4 503s with backoff, refuses a same-named session that is not G4, fails fast when the local port is taken, and keeps the SSH tunnel reconnecting.
