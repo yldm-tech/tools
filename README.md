@@ -72,6 +72,15 @@ cd colab-g4-glm53
 ./start.sh
 ```
 
+### [colab-g4-glm53-maya-m](colab-g4-glm53-maya-m)
+
+**GLM-5.3-Flash · Maya-M** (Project Maya's own quant of Z.ai's FP8 release, calibrated toward tool calls) on the same **Colab G4**, set up for coding agents such as Claude Code: Maya's own setup installs the model, the server answers **2 conversations at once** with per-conversation checkpoints at **262K** context, and thinking is set to `high`. Measured at ~64 tok/s for one request and ~5 s per agent step on a ~50K-token conversation.
+
+```bash
+cd colab-g4-glm53-maya-m
+./start.sh
+```
+
 ### [skills](skills)
 
 Agent skills that stand on their own.
