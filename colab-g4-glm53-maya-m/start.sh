@@ -2,7 +2,7 @@
 # One-command launcher for coding agents: provisions Google Colab G4 (RTX PRO 6000 Blackwell 96 GB), installs GLM-5.3-Flash · Maya-M (Project Maya's own GGUF quant from Z.ai's FP8 release, calibrated toward tool calls) through Maya's own setup, serves several conversations at once on remote :8090, and opens an SSH port-forward tunnel to http://127.0.0.1:<PORT>/v1.
 #
 # Usage:
-#   ./start.sh [--ctx 262144|131072] [--parallel 2] [--effort high|max] [--port 18100] [--session glm53m] [--bg] [--no-wait]
+#   ./start.sh [--ctx 262144|131072] [--parallel 2] [--effort high|max] [--no-vision] [--port 18100] [--session glm53m] [--bg] [--no-wait]
 #
 # Examples:
 #   ./start.sh                      # Default: Maya-M, 262K ctx, 2 conversations at once, effort high, localhost:18100
@@ -18,6 +18,8 @@ KEY="${COLAB_SSH_KEY:-$HOME/.ssh/id_ed25519_colab}"
 CTX="262144"
 PARALLEL="2"
 EFFORT="high"
+# Agents send pictures (screenshots, image files read by a tool); without the vision encoder Maya answers them with HTTP 400.
+VISION="1"
 LOCAL_PORT="18100"
 SESSION="glm53m"
 TUNNEL_MODE="fg"
@@ -37,6 +39,7 @@ while [ $# -gt 0 ]; do
       [ $# -ge 2 ] || { echo "Missing value for --effort" >&2; exit 1; }
       EFFORT="$2"; shift 2
       ;;
+    --no-vision)    VISION="0"; shift ;;
     --port)
       [ $# -ge 2 ] || { echo "Missing value for --port" >&2; exit 1; }
       LOCAL_PORT="$2"; shift 2
@@ -125,6 +128,7 @@ printf '  %s%-12s%s %s%s%s\n' "$C_DIM" "Quant" "$C_RESET" "$C_CYAN" "Maya-M (IQ2
 printf '  %s%-12s%s %s\n' "$C_DIM" "Context" "$C_RESET" "$CTX"
 printf '  %s%-12s%s %s\n' "$C_DIM" "Parallel" "$C_RESET" "$PARALLEL"
 printf '  %s%-12s%s %s\n' "$C_DIM" "Effort" "$C_RESET" "$EFFORT"
+printf '  %s%-12s%s %s\n' "$C_DIM" "Vision" "$C_RESET" "$([ "$VISION" = "1" ] && echo on || echo off)"
 printf '  %s%-12s%s %s\n' "$C_DIM" "Local Port" "$C_RESET" "$LOCAL_PORT"
 
 # Current terminal width in columns, read from the controlling tty so it also works inside command substitution and follows window resizes.
@@ -283,10 +287,11 @@ CTX="$1"
 PARALLEL="$2"
 EFFORT="$3"
 MAYA_REF="$4"
-IS_TTY="${5:-0}"
+VISION="$5"
+IS_TTY="${6:-0}"
 [ -n "${NO_COLOR:-}" ] && IS_TTY=0
 # The remote shell has no tty (script arrives on stdin), so the local terminal width is passed in.
-TERM_COLS="${6:-80}"
+TERM_COLS="${7:-80}"
 case "$TERM_COLS" in ''|*[!0-9]*) TERM_COLS=80 ;; esac
 
 if [ "$IS_TTY" -eq 1 ]; then
@@ -486,25 +491,29 @@ else
 fi
 
 step_header 4 "Maya setup: engine, sha256 check, pack (${CTX} ctx, ${PARALLEL} at once)"
-# The setup is skipped only when its config already matches this context and parallel count and the pack exists.
+# The setup is skipped only when its config already matches this context, parallel count and vision choice and the pack exists.
 setup_current() {
   [ -f "$MAYA_CONFIG" ] && [ -d "${MODEL_DIR}/pack" ] && [ "$MAYA_CHANGED" -eq 0 ] || return 1
-  python3 - "$MAYA_CONFIG" "$CTX" "$PARALLEL" <<'PY'
+  python3 - "$MAYA_CONFIG" "$CTX" "$PARALLEL" "$VISION" <<'PY'
 import json, sys
-cfg, ctx, par = sys.argv[1], sys.argv[2], sys.argv[3]
-args = json.load(open(cfg)).get("args", [])
+cfg_path, ctx, par, vision = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4] == "1"
+cfg = json.load(open(cfg_path))
+args = cfg.get("args", [])
 def val(flag, default):
     return args[args.index(flag) + 1] if flag in args else default
-sys.exit(0 if val("--max-context", "") == ctx and val("--parallel", "1") == par else 1)
+# The setup records the vision encoder as the config's top-level "vision" entry (maya-vision + mmproj).
+has_vision = bool(cfg.get("vision"))
+sys.exit(0 if val("--max-context", "") == ctx and val("--parallel", "1") == par and has_vision == vision else 1)
 PY
 }
 run_setup() {
   local extra=()
   [ "$MAYA_CHANGED" -eq 1 ] && extra+=(--rebuild)
+  [ "$VISION" = "1" ] || extra+=(--no-vision)
   cd "$MAYA_DIR"
   python3 maya.py --setup --yes --plain --no-start \
     --model glm-maya-m --models-dir "$MODELS_DIR" --gpu 0 \
-    --context "$CTX" --parallel "$PARALLEL" --draft mtp --no-vision --no-speed-calibration "${extra[@]}"
+    --context "$CTX" --parallel "$PARALLEL" --draft mtp --no-speed-calibration "${extra[@]}"
 }
 if setup_current; then
   step_ok "Cached"
@@ -607,7 +616,7 @@ run_remote_provision() {
       -o ServerAliveCountMax=6 \
       -o ConnectTimeout=25 \
       root@colab \
-      "bash -s -- $(printf '%q ' "$CTX" "$PARALLEL" "$EFFORT" "$MAYA_REF" "$LOCAL_IS_TTY" "$(term_cols)")" \
+      "bash -s -- $(printf '%q ' "$CTX" "$PARALLEL" "$EFFORT" "$MAYA_REF" "$VISION" "$LOCAL_IS_TTY" "$(term_cols)")" \
       < "$REMOTE_SCRIPT_FILE" || rc=$?
 
     if [ "$rc" -eq 0 ]; then
